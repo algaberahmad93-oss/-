@@ -1,34 +1,59 @@
 name: Build LUMIO Android APK
+
 on:
   workflow_dispatch:
   push:
     paths:
       - 'LUMIO-Car-Project.zip'
       - '.github/workflows/build.yml'
+
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
       - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Set up Android SDK
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Set up Android SDK and accept licenses
         uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: '12266719'
+          accept-android-sdk-licenses: true
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;35.0.0
+
       - name: Extract project ZIP
         run: |
+          set -euo pipefail
           test -f LUMIO-Car-Project.zip
           mkdir -p build-src
           unzip -q LUMIO-Car-Project.zip -d build-src
           test -f build-src/LUMIO-Car-Project/settings.gradle
+          test -f build-src/LUMIO-Car-Project/app/build.gradle
+
       - name: Build debug APK
         working-directory: build-src/LUMIO-Car-Project
-        run: gradle --no-daemon assembleDebug --stacktrace
+        run: gradle --no-daemon --stacktrace assembleDebug
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: LUMIO-debug-apk
           path: build-src/LUMIO-Car-Project/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
