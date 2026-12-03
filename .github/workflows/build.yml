@@ -14,6 +14,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -24,23 +28,27 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Accept Android SDK licenses and install packages
+      # Do not use android-actions/setup-android here: its license prompt
+      # was stopping this workflow before the build could start.
+      - name: Accept Android SDK licenses and install required packages
+        shell: bash
         run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: Android SDK sdkmanager was not found at $ANDROID_HOME."
+            exit 1
+          fi
+          echo "Using: $SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME"             "platform-tools"             "platforms;android-35"             "build-tools;35.0.0"
 
       - name: Extract ZIP automatically and locate Gradle project
         shell: bash
         run: |
           set -euo pipefail
-
           SOURCE_DIR="$GITHUB_WORKSPACE"
 
-          # If the repository root is not already an Android/Gradle project,
-          # find the first ZIP in the repository and extract it automatically.
           if [ ! -f "$SOURCE_DIR/settings.gradle" ] && [ ! -f "$SOURCE_DIR/settings.gradle.kts" ]; then
             ZIP_FILE="$(find "$GITHUB_WORKSPACE" -type f -iname '*.zip' -not -path '*/.git/*' -print -quit)"
             if [ -z "$ZIP_FILE" ]; then
@@ -48,7 +56,6 @@ jobs:
               echo "Upload the project ZIP to the repository, then run this workflow again."
               exit 1
             fi
-
             echo "Found ZIP: $ZIP_FILE"
             mkdir -p "$RUNNER_TEMP/lumio-source"
             unzip -q "$ZIP_FILE" -d "$RUNNER_TEMP/lumio-source"
@@ -57,8 +64,7 @@ jobs:
 
           SETTINGS_FILE="$(find "$SOURCE_DIR" -type f \( -name settings.gradle -o -name settings.gradle.kts \) -print -quit)"
           if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: ZIP extracted, but settings.gradle/settings.gradle.kts was not found."
-            echo "ZIP contents:"
+            echo "ERROR: No settings.gradle or settings.gradle.kts found."
             find "$SOURCE_DIR" -maxdepth 4 -type f | head -200
             exit 1
           fi
@@ -71,9 +77,8 @@ jobs:
       - name: Build debug APK
         shell: bash
         run: |
-          set -o pipefail
+          set -euo pipefail
           cd "$PROJECT_DIR"
-
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
             ./gradlew --no-daemon --stacktrace assembleDebug
